@@ -224,7 +224,7 @@ export default function MembersManager() {
           ) : (
             <div className="space-y-2">
               {visibles.map((m) => {
-            // Factura de las cuotas del mes: solo si tiene alguna sin facturar
+            // Factura de sus cuotas (este mes o el anterior): solo si tiene alguna sin facturar
             const pagos = pagosMes[m.id];
             const pendientes = pagos?.pending.length ?? 0;
             const facturaItem: ActionItem = {
@@ -238,7 +238,7 @@ export default function MembersManager() {
                   ? undefined
                   : pagos?.invoiced.length
                     ? `Ya facturada: ${pagos.invoiced.join(', ')}`
-                    : 'Sin cuotas este mes',
+                    : 'Sin cuotas pendientes',
             };
             const actionItems: ActionItem[] =
               m.role === 'admin'

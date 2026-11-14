@@ -15,8 +15,10 @@ import {
 import Modal from '../Modal';
 import { matchesQuery } from './MemberFilters';
 import {
+  CampoFecha,
   ClientPreview,
   emitirPdf,
+  errorDeFecha,
   InvoiceIssuedView,
   IssuerMissing,
   memberParty,
@@ -25,7 +27,6 @@ import {
 import {
   fetchAppSettings,
   fetchBillingSettings,
-  fetchLastInvoiceDate,
   fetchMembers,
   fetchMembersBilling,
   fetchPlans,
@@ -46,7 +47,6 @@ import {
 } from '../../lib/types';
 
 const EUR = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
-const fechaES = (iso: string) => iso.split('-').reverse().join('/');
 const LABEL = 'mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400';
 const OPCIONAL = <span className="normal-case text-zinc-600">(opcional)</span>;
 
@@ -55,14 +55,6 @@ const PESTANAS: { key: Pestana; label: string; icon: typeof Dumbbell }[] = [
   { key: 'box', label: 'Box Thai', icon: Dumbbell },
   { key: 'asesoria', label: 'Asesorías', icon: Briefcase },
 ];
-
-/** Aviso de fecha: ni futura ni anterior a la última factura de su serie */
-function errorDeFecha(fecha: string, ultima: string | null): string | null {
-  if (!fecha) return 'Indica la fecha de la factura.';
-  if (fecha > todayISO()) return 'La fecha no puede ser posterior a hoy.';
-  if (ultima && fecha < ultima) return `No puede ser anterior a la última factura de esta serie (${fechaES(ultima)}).`;
-  return null;
-}
 
 /**
  * Generar factura, con dos pestañas:
@@ -163,7 +155,6 @@ interface DatosBox {
   /** Datos fiscales del box (emisor), también para los borradores */
   emisor: BillingSettings;
   emisorOk: boolean;
-  ultimaFecha: string | null;
 }
 
 const SIN_DATOS: MemberBilling = { nif: null, address1: null, address2: null };
@@ -195,9 +186,8 @@ function BoxThaiForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e:
       fetchPlans(),
       fetchAppSettings(),
       fetchBillingSettings(),
-      fetchLastInvoiceDate('box'),
     ])
-      .then(([members, billing, plans, settings, emisor, ultimaFecha]) => {
+      .then(([members, billing, plans, settings, emisor]) => {
         if (!active) return;
         const productos: Producto[] = [
           ...(settings.default_monthly_fee > 0
@@ -227,7 +217,6 @@ function BoxThaiForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e:
           productos,
           emisor,
           emisorOk: Boolean(emisor.issuer_name?.trim() && emisor.issuer_nif?.trim()),
-          ultimaFecha,
         });
       })
       .catch(() => active && setLoadError('No se pudieron cargar los socios y los productos.'));
@@ -247,7 +236,7 @@ function BoxThaiForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e:
 
   const nifLimpio = (fiscal.nif ?? '').replace(/[\s-]/g, '');
   const nifError = nifLimpio && (nifLimpio.length < 3 || nifLimpio.length > 20) ? 'El NIF no parece válido.' : null;
-  const fechaError = errorDeFecha(fecha, datos?.ultimaFecha ?? null);
+  const fechaError = errorDeFecha(fecha);
   const listo = Boolean(datos?.emisorOk && cliente && lineas.length > 0 && !fechaError && !nifError);
 
   function elegirCliente(m: Member) {
@@ -610,7 +599,13 @@ function BoxThaiForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e:
         )}
       </div>
 
-      <CampoFecha id="inv-date" fecha={fecha} onFecha={setFecha} ultima={datos.ultimaFecha} error={fechaError} />
+      <CampoFecha
+        id="inv-date"
+        fecha={fecha}
+        onFecha={setFecha}
+        error={fechaError}
+        ayuda="Puedes poner un día anterior, por ejemplo el del pago."
+      />
 
       {lineas.length > 0 && <Totales {...totales} nota="Los precios de los planes llevan el IVA incluido." />}
 
@@ -647,11 +642,7 @@ let siguienteFila = 1;
 const filaVacia = (): FilaBono => ({ id: siguienteFila++, concept: '', qty: 1, price: '' });
 
 function AsesoriaForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e: EmisionPdf) => void }) {
-  const [cargado, setCargado] = useState<{
-    emisor: BillingSettings;
-    emisorOk: boolean;
-    ultimaFecha: string | null;
-  } | null>(null);
+  const [cargado, setCargado] = useState<{ emisor: BillingSettings; emisorOk: boolean } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [nombre, setNombre] = useState('');
@@ -669,14 +660,10 @@ function AsesoriaForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchBillingSettings(), fetchLastInvoiceDate('asesoria')])
-      .then(([emisor, ultimaFecha]) => {
+    fetchBillingSettings()
+      .then((emisor) => {
         if (active) {
-          setCargado({
-            emisor,
-            emisorOk: Boolean(emisor.issuer_name?.trim() && emisor.issuer_nif?.trim()),
-            ultimaFecha,
-          });
+          setCargado({ emisor, emisorOk: Boolean(emisor.issuer_name?.trim() && emisor.issuer_nif?.trim()) });
         }
       })
       .catch(() => active && setLoadError('No se pudieron cargar los datos de facturación.'));
@@ -701,7 +688,7 @@ function AsesoriaForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e
     nif: nifLimpio.length < 3 || nifLimpio.length > 20,
     dir1: !dir1.trim(),
   };
-  const fechaError = errorDeFecha(fecha, cargado?.ultimaFecha ?? null);
+  const fechaError = errorDeFecha(fecha);
   const listo = Boolean(
     cargado?.emisorOk &&
       !faltan.nombre &&
@@ -934,7 +921,13 @@ function AsesoriaForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e
         )}
       </div>
 
-      <CampoFecha id="ase-date" fecha={fecha} onFecha={setFecha} ultima={cargado.ultimaFecha} error={fechaError} />
+      <CampoFecha
+        id="ase-date"
+        fecha={fecha}
+        onFecha={setFecha}
+        error={fechaError}
+        ayuda="Puedes poner un día anterior, por ejemplo el del pago."
+      />
 
       <Totales {...totales} nota="Precios de los bonos con IVA incluido." />
 
@@ -963,39 +956,6 @@ function AsesoriaForm({ onClose, onIssued }: { onClose: () => void; onIssued: (e
 // ===========================================================================
 // Piezas comunes de las dos pestañas
 // ===========================================================================
-
-function CampoFecha({
-  id,
-  fecha,
-  onFecha,
-  ultima,
-  error,
-}: {
-  id: string;
-  fecha: string;
-  onFecha: (v: string) => void;
-  ultima: string | null;
-  error: string | null;
-}) {
-  return (
-    <div>
-      <label htmlFor={id} className={LABEL}>
-        Fecha de la factura
-      </label>
-      <input
-        id={id}
-        type="date"
-        required
-        className="input"
-        value={fecha}
-        max={todayISO()}
-        min={ultima ?? undefined}
-        onChange={(e) => onFecha(e.target.value)}
-      />
-      {error && fecha && <p className="mt-1.5 text-xs text-brand-300">{error}</p>}
-    </div>
-  );
-}
 
 function Totales({ base, vat, total, nota }: { base: number; vat: number; total: number; nota: string }) {
   return (

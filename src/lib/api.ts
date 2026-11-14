@@ -1268,12 +1268,6 @@ const INVOICE_ERROR_MESSAGES: Record<string, string> = {
 };
 
 function invoiceError(raw: string): Error {
-  const before = /DATE_BEFORE_LAST:(\S+)/.exec(raw);
-  if (before) {
-    return new Error(
-      `La fecha no puede ser anterior a la de la última factura emitida (${before[1]}).`,
-    );
-  }
   const code = Object.keys(INVOICE_ERROR_MESSAGES).find((c) => raw.includes(c));
   return new Error(code ? INVOICE_ERROR_MESSAGES[code] : 'No se pudo emitir la factura. Inténtalo de nuevo.');
 }
@@ -1405,13 +1399,11 @@ function createInvoiceDemo(o: {
 }): IssuedInvoice {
   const { billing, issueDate } = o;
   if (!billing.issuer_name || !billing.issuer_nif) throw invoiceError('ISSUER_MISSING');
+  // Fecha libre (cualquier día hasta hoy); la numeración sigue siendo correlativa
+  if (!issueDate || issueDate > todayISO()) throw invoiceError('DATE_IN_FUTURE');
   const series = `${o.prefix}${issueDate.slice(0, 4)}`;
   const all = readLS<IssuedInvoice[]>(LS_ISSUED, []);
   const same = all.filter((i) => i.series === series);
-  const lastDate = same.reduce<string | null>((d, i) => (!d || i.issue_date > d ? i.issue_date : d), null);
-  if (lastDate && issueDate < lastDate) {
-    throw invoiceError(`DATE_BEFORE_LAST:${lastDate.split('-').reverse().join('/')}`);
-  }
   const number = same.reduce((n, i) => Math.max(n, i.number), 0) + 1;
   const inv: IssuedInvoice = {
     id: newId(),
@@ -1561,16 +1553,21 @@ function demoMemberOfEntry(e: FinanceEntry, members: Member[]): string | null {
   return hits.length === 1 ? hits[0].id : null;
 }
 
-/** Demo: cuotas del mes en curso (hasta hoy) */
-function demoMonthIncome(): FinanceEntry[] {
+/** Primer día del mes de una fecha YYYY-MM-DD */
+const firstOfMonth = (iso: string) => `${iso.slice(0, 7)}-01`;
+
+/** Demo: cuotas del mes en curso y del anterior (hasta hoy), como month_payments_status */
+function demoRecentIncome(): FinanceEntry[] {
   const today = todayISO();
-  const first = `${today.slice(0, 7)}-01`;
+  const [y, m] = today.slice(0, 7).split('-').map(Number);
+  const prev = new Date(y, m - 2, 1);
+  const from = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-01`;
   return readLS<FinanceEntry[]>(LS_FINANCE, []).filter(
-    (e) => e.kind === 'income' && e.entry_date >= first && e.entry_date <= today,
+    (e) => e.kind === 'income' && e.entry_date >= from && e.entry_date <= today,
   );
 }
 
-/** Cuotas del mes de cada socio: pendientes de facturar y facturas ya hechas */
+/** Cuotas de cada socio pendientes de facturar (este mes y el anterior) y facturas ya hechas */
 export async function fetchMonthPaymentsStatus(): Promise<Record<string, MonthPaymentStatus>> {
   const out: Record<string, MonthPaymentStatus> = {};
   if (isSupabaseConfigured && supabase) {
@@ -1587,7 +1584,7 @@ export async function fetchMonthPaymentsStatus(): Promise<Record<string, MonthPa
   }
   const members = readLS<Member[]>(LS_MEMBERS, []);
   const issued = readLS<IssuedInvoice[]>(LS_ISSUED, []);
-  for (const e of demoMonthIncome().sort((a, b) => a.entry_date.localeCompare(b.entry_date))) {
+  for (const e of demoRecentIncome().sort((a, b) => a.entry_date.localeCompare(b.entry_date))) {
     const mid = demoMemberOfEntry(e, members);
     if (!mid) continue;
     const s = (out[mid] ??= { member_id: mid, pending: [], invoiced: [] });
@@ -1601,20 +1598,37 @@ export async function fetchMonthPaymentsStatus(): Promise<Record<string, MonthPa
   return out;
 }
 
-/** Factura, con fecha de hoy, las cuotas del mes en curso aún sin facturar del socio */
-export async function issueInvoiceFromPayments(memberId: string): Promise<IssuedInvoice> {
+/**
+ * Cuotas que entran en una factura con fecha `issueDate`: las pendientes del
+ * mes de esa fecha, hasta ese mismo día (como issue_invoice_from_payments).
+ */
+export function paymentsForInvoiceDate<T extends { entry_date: string }>(pending: T[], issueDate: string): T[] {
+  if (!issueDate) return [];
+  const from = firstOfMonth(issueDate);
+  return pending.filter((p) => p.entry_date >= from && p.entry_date <= issueDate);
+}
+
+/** Factura, con la fecha elegida, las cuotas sin facturar del socio de ese mes hasta ese día */
+export async function issueInvoiceFromPayments(memberId: string, issueDate: string): Promise<IssuedInvoice> {
   if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('issue_invoice_from_payments', { p_member_id: memberId });
+    const { data, error } = await supabase.rpc('issue_invoice_from_payments', {
+      p_member_id: memberId,
+      p_issue_date: issueDate,
+    });
     if (error) throw invoiceError(error.message);
     return normalizeInvoice(data);
   }
   // Demo: misma lógica que issue_invoice_from_payments
+  if (!issueDate || issueDate > todayISO()) throw invoiceError('DATE_IN_FUTURE');
   const members = readLS<Member[]>(LS_MEMBERS, []);
   const member = members.find((m) => m.id === memberId);
   if (!member) throw invoiceError('MEMBER_NOT_FOUND');
-  const pagos = demoMonthIncome()
-    .filter((e) => !e.issued_invoice_id && demoMemberOfEntry(e, members) === memberId)
-    .sort((a, b) => a.entry_date.localeCompare(b.entry_date));
+  const pagos = paymentsForInvoiceDate(
+    readLS<FinanceEntry[]>(LS_FINANCE, []).filter(
+      (e) => e.kind === 'income' && !e.issued_invoice_id && demoMemberOfEntry(e, members) === memberId,
+    ),
+    issueDate,
+  ).sort((a, b) => a.entry_date.localeCompare(b.entry_date));
   if (pagos.length === 0) throw invoiceError('NO_PAYMENTS');
   if (pagos.length > 10) throw invoiceError('TOO_MANY_ITEMS');
   const plan = readLS<Plan[]>(LS_PLANS, []).find((p) => p.id === member.plan_id) ?? null;
@@ -1644,7 +1658,7 @@ export async function issueInvoiceFromPayments(memberId: string): Promise<Issued
       total,
     };
   });
-  const inv = createIssuedDemo(member, todayISO(), lines, await fetchBillingSettings());
+  const inv = createIssuedDemo(member, issueDate, lines, await fetchBillingSettings());
   const ids = new Set(pagos.map((p) => p.id));
   writeLS(
     LS_FINANCE,
@@ -1671,24 +1685,6 @@ export async function fetchIssuedInvoices(fromISO: string, toISO: string): Promi
   return readLS<IssuedInvoice[]>(LS_ISSUED, [])
     .filter((i) => i.issue_date >= fromISO && i.issue_date <= toISO)
     .sort((a, b) => b.issue_date.localeCompare(a.issue_date) || b.number - a.number);
-}
-
-/** Fecha de la última factura emitida (las nuevas no pueden ser anteriores) */
-export async function fetchLastInvoiceDate(kind: InvoiceKind = 'box'): Promise<string | null> {
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase
-      .from('issued_invoices')
-      .select('issue_date')
-      .eq('kind', kind)
-      .order('issue_date', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw error;
-    return (data as { issue_date: string } | null)?.issue_date ?? null;
-  }
-  return readLS<IssuedInvoice[]>(LS_ISSUED, [])
-    .filter((i) => (i.kind ?? 'box') === kind)
-    .reduce<string | null>((d, i) => (!d || i.issue_date > d ? i.issue_date : d), null);
 }
 
 /** Sube el PDF de una factura emitida y apunta su ruta. Devuelve la ruta. */

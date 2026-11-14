@@ -1,7 +1,7 @@
 import { AlertTriangle, CheckCircle2, Download, IdCard, Mail, MapPin, Phone, User } from 'lucide-react';
 import { saveIssuedInvoicePdf } from '../../lib/api';
 import { buildInvoicePdf, downloadPdf, invoiceFileName } from '../../lib/invoicePdf';
-import { formatDateES } from '../../lib/dates';
+import { formatDateES, todayISO } from '../../lib/dates';
 import {
   memberFullName,
   type InvoiceParty,
@@ -124,6 +124,50 @@ export function ClientPreview({ party }: { party: InvoiceParty }) {
       {direccion && <Fila icon={MapPin}>{direccion}</Fila>}
       {party.phone && <Fila icon={Phone}>{party.phone}</Fila>}
       {party.email && <Fila icon={Mail}>{party.email}</Fila>}
+    </div>
+  );
+}
+
+/** Aviso de la fecha de la factura: cualquier día hasta hoy */
+export function errorDeFecha(fecha: string): string | null {
+  if (!fecha) return 'Indica la fecha de la factura.';
+  if (fecha > todayISO()) return 'La fecha no puede ser posterior a hoy.';
+  return null;
+}
+
+/** Fecha de la factura: libre, cualquier día hasta hoy (los cobros pueden ser de días antes) */
+export function CampoFecha({
+  id,
+  fecha,
+  onFecha,
+  error,
+  ayuda,
+}: {
+  id: string;
+  fecha: string;
+  onFecha: (v: string) => void;
+  error: string | null;
+  ayuda?: string;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
+        Fecha de la factura
+      </label>
+      <input
+        id={id}
+        type="date"
+        required
+        className="input"
+        value={fecha}
+        max={todayISO()}
+        onChange={(e) => onFecha(e.target.value)}
+      />
+      {error && fecha ? (
+        <p className="mt-1.5 text-xs text-brand-300">{error}</p>
+      ) : (
+        ayuda && <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">{ayuda}</p>
+      )}
     </div>
   );
 }
