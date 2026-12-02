@@ -46,11 +46,6 @@ export function addMonthISO(iso: string): string {
   return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
 }
 
-/** Días entre dos fechas ISO (b − a) */
-export function daysBetweenISO(a: string, b: string): number {
-  return Math.round((new Date(`${b}T00:00:00`).getTime() - new Date(`${a}T00:00:00`).getTime()) / 86_400_000);
-}
-
 /** Ventana de reserva para socios: hoy y hasta 2 días en el futuro */
 export const BOOKING_WINDOW_DAYS = 2;
 

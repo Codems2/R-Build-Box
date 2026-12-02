@@ -43,7 +43,7 @@ import {
   updateMemberMembership,
   updateMemberProfile,
 } from '../../lib/api';
-import { addMonthISO, daysBetweenISO, daysFromTodayISO, formatDateES, todayISO } from '../../lib/dates';
+import { addMonthISO, daysFromTodayISO, formatDateES, todayISO } from '../../lib/dates';
 import {
   memberFullName,
   type Member,
@@ -445,9 +445,12 @@ function PaymentModal({
   const [error, setError] = useState<string | null>(null);
   const [doneUntil, setDoneUntil] = useState<string | null>(null);
   const [deducted, setDeducted] = useState(0);
+  // Pregunta de confirmación cuando el socio aún tiene el pago vigente
+  const [confirmando, setConfirmando] = useState(false);
 
   useEffect(() => {
     if (member) {
+      setConfirmando(false);
       const plan = plans.find((p) => p.id === member.plan_id);
       setAmount(String(plan ? plan.monthly_price : defaultFee));
       setPaidAt(todayISO());
@@ -470,20 +473,37 @@ function PaymentModal({
   const baseVencimiento =
     member.paid_until && member.paid_until > fechaPago ? member.paid_until : fechaPago;
   const nuevoVencimiento = addMonthISO(baseVencimiento);
-  // Renovar unos días antes es normal; con más de 10 días por delante, se avisa
-  const yaPagado = Boolean(member.paid_until && daysBetweenISO(fechaPago, member.paid_until) > 10);
+  // Pago vigente: en la fecha del pago todavía no ha llegado su vencimiento.
+  // Registrar otro sumaría un mes más, así que antes se pregunta.
+  const pagoVigente = Boolean(member.paid_until && member.paid_until > fechaPago);
+
+  const importe = (): number | null | undefined => {
+    const value = amount.trim() ? Number(amount.replace(',', '.')) : null;
+    return value != null && (!Number.isFinite(value) || value < 0) ? undefined : value;
+  };
+
+  // Botón «Registrar pago»: con un pago vigente, primero la confirmación
+  function pedirRegistro() {
+    setError(null);
+    if (importe() === undefined) {
+      setError('Importe no válido.');
+      return;
+    }
+    if (pagoVigente) setConfirmando(true);
+    else void handlePay();
+  }
 
   async function handlePay() {
-    if (!member) return;
+    if (!member || saving) return;
+    const value = importe();
+    if (value === undefined) {
+      setError('Importe no válido.');
+      setConfirmando(false);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const value = amount.trim() ? Number(amount.replace(',', '.')) : null;
-      if (value != null && (!Number.isFinite(value) || value < 0)) {
-        setError('Importe no válido.');
-        setSaving(false);
-        return;
-      }
       const res = await registerPayment(member.id, createIncome, value, paidAt || null);
       setDoneUntil(res.paid_until);
       setDeducted(res.courtesy_reset);
@@ -491,13 +511,20 @@ function PaymentModal({
     } catch (err) {
       console.error(err);
       setError('No se pudo registrar el pago. Inténtalo de nuevo.');
+      setConfirmando(false);
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Modal open={member !== null} onClose={onClose} title={`Registrar pago · ${memberFullName(member)}`}>
+    <Modal
+      open={member !== null}
+      onClose={onClose}
+      title={
+        confirmando && !doneUntil ? '¿Registrar otro pago?' : `Registrar pago · ${memberFullName(member)}`
+      }
+    >
       {doneUntil ? (
         <div className="space-y-4 text-center">
           <motion.div
@@ -526,6 +553,43 @@ function PaymentModal({
             Listo
           </button>
         </div>
+      ) : confirmando && member.paid_until ? (
+        // El socio aún tiene el pago vigente: confirmar antes de sumar otro mes
+        <div className="space-y-4" role="alertdialog" aria-labelledby="pay-confirm-text">
+          <div className="flex flex-col items-center gap-3 py-1 text-center">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30">
+              <AlertTriangle className="h-6 w-6" />
+            </span>
+            <p id="pay-confirm-text" className="text-sm leading-relaxed text-zinc-200">
+              El pago de <strong className="text-white">{memberFullName(member)}</strong> está activo
+              hasta el{' '}
+              <strong className="text-white">{formatDateES(member.paid_until)}</strong>.
+              ¿Estás seguro de que quieres registrar otro pago?
+            </p>
+            <p className="text-xs leading-relaxed text-zinc-500">
+              Si lo registras, pasará a vencer el{' '}
+              <span className="text-zinc-300">{formatDateES(nuevoVencimiento)}</span>.
+            </p>
+          </div>
+          <div className="flex gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setConfirmando(false)}
+              disabled={saving}
+              className="btn-ghost flex-1"
+            >
+              No, volver
+            </button>
+            <button
+              type="button"
+              onClick={() => void handlePay()}
+              disabled={saving}
+              className="btn-primary flex-1 whitespace-nowrap"
+            >
+              {saving ? 'Registrando…' : 'Sí, registrar'}
+            </button>
+          </div>
+        </div>
       ) : (
         <div className="space-y-4">
           {/* Antes y después: el pago suma un mes al vencimiento actual (o a la
@@ -544,19 +608,6 @@ function PaymentModal({
               </span>
             </div>
           </div>
-
-          {/* Ya tiene pagado bastante más allá de la fecha del pago: quizá este
-              pago ya estaba registrado y sumaría un segundo mes */}
-          {yaPagado && member.paid_until && (
-            <p className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Ya tiene pagado hasta el{' '}
-                <strong className="capitalize">{formatDateES(member.paid_until)}</strong>. Si este pago
-                ya estaba registrado, no lo registres otra vez: sumaría otro mes más.
-              </span>
-            </p>
-          )}
 
           <div>
             <label htmlFor="pay-date" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">
@@ -618,7 +669,7 @@ function PaymentModal({
             <button type="button" onClick={onClose} className="btn-ghost flex-1">
               Cancelar
             </button>
-            <button type="button" onClick={() => void handlePay()} disabled={saving} className="btn-primary flex-1">
+            <button type="button" onClick={pedirRegistro} disabled={saving} className="btn-primary flex-1">
               <Euro className="h-4 w-4" />
               {saving ? 'Registrando…' : 'Registrar pago'}
             </button>
