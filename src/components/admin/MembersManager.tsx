@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   BadgeCheck,
   Clock3,
   Euro,
@@ -42,7 +43,7 @@ import {
   updateMemberMembership,
   updateMemberProfile,
 } from '../../lib/api';
-import { daysFromTodayISO, formatDateES, todayISO } from '../../lib/dates';
+import { addMonthISO, daysBetweenISO, daysFromTodayISO, formatDateES, todayISO } from '../../lib/dates';
 import {
   memberFullName,
   type Member,
@@ -463,6 +464,15 @@ function PaymentModal({
 
   if (!member) return null;
 
+  // Mismo cálculo que register_payment: un mes desde el vencimiento actual si
+  // aún no ha llegado en la fecha del pago; si no, desde la fecha del pago
+  const fechaPago = paidAt || todayISO();
+  const baseVencimiento =
+    member.paid_until && member.paid_until > fechaPago ? member.paid_until : fechaPago;
+  const nuevoVencimiento = addMonthISO(baseVencimiento);
+  // Renovar unos días antes es normal; con más de 10 días por delante, se avisa
+  const yaPagado = Boolean(member.paid_until && daysBetweenISO(fechaPago, member.paid_until) > 10);
+
   async function handlePay() {
     if (!member) return;
     setSaving(true);
@@ -518,20 +528,35 @@ function PaymentModal({
         </div>
       ) : (
         <div className="space-y-4">
+          {/* Antes y después: el pago suma un mes al vencimiento actual (o a la
+              fecha del pago si ya estaba vencido), así se ve qué va a quedar */}
           <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-zinc-300">
-            {member.paid_until ? (
-              <>
-                Vencimiento actual:{' '}
-                <span className="font-medium capitalize text-zinc-100">{formatDateES(member.paid_until)}</span>. Al
-                registrar el pago se activa y se suma <strong className="text-white">un mes</strong>.
-              </>
-            ) : (
-              <>
-                Sin pago registrado. Al registrarlo, la cuenta queda activa{' '}
-                <strong className="text-white">un mes</strong> desde la fecha del pago.
-              </>
-            )}
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-zinc-400">Vence ahora</span>
+              <span className="text-right font-medium capitalize text-zinc-100">
+                {member.paid_until ? formatDateES(member.paid_until) : 'Sin pago registrado'}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-baseline justify-between gap-3 border-t border-white/5 pt-1.5">
+              <span className="text-zinc-400">Con este pago</span>
+              <span className="text-right font-semibold capitalize text-accent-300">
+                {formatDateES(nuevoVencimiento)}
+              </span>
+            </div>
           </div>
+
+          {/* Ya tiene pagado bastante más allá de la fecha del pago: quizá este
+              pago ya estaba registrado y sumaría un segundo mes */}
+          {yaPagado && member.paid_until && (
+            <p className="flex items-start gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Ya tiene pagado hasta el{' '}
+                <strong className="capitalize">{formatDateES(member.paid_until)}</strong>. Si este pago
+                ya estaba registrado, no lo registres otra vez: sumaría otro mes más.
+              </span>
+            </p>
+          )}
 
           <div>
             <label htmlFor="pay-date" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-zinc-400">

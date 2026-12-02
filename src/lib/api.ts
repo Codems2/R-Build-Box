@@ -33,7 +33,7 @@ import type {
 } from './types';
 import { countKey, memberFullName } from './types';
 import { capFirst, invoiceTotals, lineAmounts, round2, VAT_RATE } from './invoiceMath';
-import { mondayOfWeekISO, shiftISO, todayISO } from './dates';
+import { addMonthISO, mondayOfWeekISO, shiftISO, todayISO } from './dates';
 
 const LS_SETTINGS = 'rmbox_settings_v1';
 const LS_PLANS = 'rmbox_plans_v2';
@@ -688,9 +688,7 @@ export async function registerPayment(
   // Las clases de cortesía usadas se perdonan al pagar: el contador vuelve a 0
   const courtesyReset = m?.paid_until && m.paid_until < today ? m.courtesy_used ?? 0 : 0;
   const base = m?.paid_until && m.paid_until > ref ? m.paid_until : ref;
-  const d = new Date(`${base}T00:00:00`);
-  d.setMonth(d.getMonth() + 1);
-  const paidUntil = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const paidUntil = addMonthISO(base); // como la base de datos: 31/01 → 28/02
   writeLS(
     LS_MEMBERS,
     members.map((x) =>

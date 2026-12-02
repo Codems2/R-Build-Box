@@ -34,6 +34,23 @@ export function shiftISO(iso: string, days: number): string {
   return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
+/**
+ * Suma un mes a una fecha ISO, igual que la base de datos (date + 1 month):
+ * mismo día del mes siguiente o, si no existe, su último día (31/01 → 28/02).
+ */
+export function addMonthISO(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const ny = m === 12 ? y + 1 : y;
+  const nm = m === 12 ? 1 : m + 1;
+  const last = new Date(ny, nm, 0).getDate();
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
+
+/** Días entre dos fechas ISO (b − a) */
+export function daysBetweenISO(a: string, b: string): number {
+  return Math.round((new Date(`${b}T00:00:00`).getTime() - new Date(`${a}T00:00:00`).getTime()) / 86_400_000);
+}
+
 /** Ventana de reserva para socios: hoy y hasta 2 días en el futuro */
 export const BOOKING_WINDOW_DAYS = 2;
 
