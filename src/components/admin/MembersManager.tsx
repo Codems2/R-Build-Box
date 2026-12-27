@@ -616,14 +616,15 @@ function PaymentModal({
             <input
               id="pay-date"
               type="date"
-              max={todayISO()}
               className="input"
               value={paidAt}
               onChange={(e) => setPaidAt(e.target.value)}
             />
+            {/* Sin límite: puede ser un día pasado (pago registrado con retraso)
+                o futuro (p. ej. el día del vencimiento, si paga por adelantado) */}
             <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">
-              Por defecto hoy. Cámbiala si registras el pago con retraso: el mes de cuota y el
-              ingreso se cuentan desde esta fecha.
+              Por defecto hoy. Puedes poner un día anterior o posterior (por ejemplo, el del
+              vencimiento): el mes de cuota y el ingreso se cuentan desde esta fecha.
             </p>
           </div>
 
